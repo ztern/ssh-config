@@ -1,0 +1,30 @@
+{
+  "reference": "OpenSSH_10.6p1",
+  "platform": "macOS",
+  "instructions": [
+    "每个用例相互独立。files 的键是相对路径，入口为 config。为每例建立独立临时目录，把内容里的 @ROOT@ 替换为该目录不含空格的绝对路径。",
+    "测试解析器时先应用 args 中的命令行选项，再读取指定的 config 文件。不加载用户和系统的其他配置。",
+    "expected_error 为 true 时应返回解析或求值错误，无需匹配操作系统错误文案。",
+    "expected 仅列出需要比较的字段。键为小写。值为字符串数组，保留相同指令出现的顺序，单值也使用数组。",
+    "基准来自 ssh -G -T -F <config> [args...] <host>。每行按首个空格拆分。这里只核对这些字段的输出，不代表连接时所有路径或 token 的最终展开值。",
+    "基准已记录，运行 Rust 测试时可以直接读 JSON。重新生成基准只使用可信配置，Match exec 可能在求值时运行外部命令。样例未使用 Match exec。"
+  ],
+  "cases": [
+    {"id":"first-value","title":"通用段先匹配时，已设置的单值保留","host":"macmini","args":[],"files":{"config":"Host *\n    Port 2200\nHost macmini\n    Port 2222\n"},"expected":{"port":["2200"]}},
+    {"id":"specific-before-default","title":"具体段优先，通用段补齐未设置项","host":"macmini","args":[],"files":{"config":"Host macmini\n    Port 2222\nHost *\n    Port 2200\n    User demo\n"},"expected":{"port":["2222"],"user":["demo"]}},
+    {"id":"identities","title":"身份文件按顺序累计，同一来源的重复项只出现一次","host":"macmini","args":[],"files":{"config":"Host *\n    Port 22\n    IdentityFile ~/.ssh/id_base\nHost macmini\n    Port 2222\n    IdentityFile ~/.ssh/id_mac\n    IdentityFile ~/.ssh/id_base\n"},"expected":{"port":["22"],"identityfile":["~/.ssh/id_base","~/.ssh/id_mac"]}},
+    {"id":"negated-host","title":"否定模式排除整个匹配段","host":"macmini","args":[],"files":{"config":"Host * !macmini\n    Port 2022\nHost macmini mini\n    Port 2200\n"},"expected":{"port":["2200"]}},
+    {"id":"case-and-quotes","title":"关键字大小写、等号和带空格的路径","host":"macmini","args":[],"files":{"config":"hOsT macmini\n    UsEr = demo\n    IdEnTiTyFiLe \"~/Example Keys/private key\"\n"},"expected":{"user":["demo"],"identityfile":["~/Example Keys/private key"]}},
+    {"id":"argument-precedence","title":"显式命令行参数优先于文件值","host":"macmini","args":["-p","2300","-l","localtest"],"files":{"config":"Host macmini\n    Port 2222\n    User demo\n"},"expected":{"port":["2300"],"user":["localtest"]}},
+    {"id":"include-order","title":"Include 通配符按文件名顺序处理","host":"macmini","args":[],"files":{"config":"Include @ROOT@/parts/*.conf\nHost *\n    Port 2022\n","parts/20.conf":"Host *\n    Port 2302\n    User demo\n","parts/10.conf":"Host macmini\n    Port 2301\n"},"expected":{"port":["2301"],"user":["demo"]}},
+    {"id":"include-restore","title":"读取子文件后恢复外层 Host 的匹配状态","host":"macmini","args":[],"files":{"config":"Host macmini\n    Include @ROOT@/other.conf\n    Port 2202\n    User demo\n","other.conf":"Host other\n    User other\n"},"expected":{"port":["2202"]}},
+    {"id":"inactive-include","title":"未匹配段中的 Include 不得让子文件配置生效","host":"macmini","args":[],"files":{"config":"Host other\n    Include @ROOT@/other.conf\nHost macmini\n    User demo\n","other.conf":"Host macmini\n    User other\n"},"expected":{"user":["demo"]}},
+    {"id":"match-originalhost","title":"Match 同时检查原始别名和替换后的主机名","host":"macmini","args":[],"files":{"config":"Host macmini\n    HostName mini.example.test\nMatch originalhost macmini host *.example.test\n    Port 2229\n"},"expected":{"port":["2229"],"hostname":["mini.example.test"]}},
+    {"id":"match-final","title":"第二轮补齐端口并保留第一轮的用户名","host":"macmini","args":[],"files":{"config":"Host macmini\n    HostName mini.example.test\n    User first\nMatch final host mini.example.test\n    User final\n    Port 2201\n"},"expected":{"hostname":["mini.example.test"],"user":["first"],"port":["2201"]}},
+    {"id":"hostname-token","title":"HostName 中的 %h 使用原始主机名","host":"macmini","args":[],"files":{"config":"Host mac*\n    HostName %h.example.test\n"},"expected":{"hostname":["macmini.example.test"]}},
+    {"id":"proxy-priority","title":"先指定的 ProxyJump 阻止后续 ProxyCommand 替换它","host":"macmini","args":[],"files":{"config":"Host macmini\n    ProxyJump relay.example.test\nHost *\n    ProxyCommand none\n"},"expected":{"proxyjump":["relay.example.test"]}},
+    {"id":"ignore-unknown","title":"IgnoreUnknown 允许忽略之后匹配的未知关键字","host":"macmini","args":[],"files":{"config":"IgnoreUnknown ExampleOption\nHost macmini\n    ExampleOption unused\n    Port 2288\n"},"expected":{"port":["2288"]}},
+    {"id":"unknown-before-ignore","title":"IgnoreUnknown 不追溯此前的未知指令","host":"macmini","args":[],"files":{"config":"ExampleOption unused\nIgnoreUnknown ExampleOption\n"},"expected_error":true},
+    {"id":"bad-port","title":"超出范围的端口要报错","host":"macmini","args":[],"files":{"config":"Host macmini\n    Port 70000\n"},"expected_error":true}
+  ]
+}
